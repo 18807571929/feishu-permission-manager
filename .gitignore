@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.log
+config.py
+autofill.py
+*_test*.py
+test_*.py
+debug_*.py
+dump_*.py
+find_*.py
+check_*.py
+chk_*.py
+fix_*.py
+add_bot_*.py
+autofill.log
