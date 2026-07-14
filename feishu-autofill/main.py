@@ -41,14 +41,21 @@ class FeishuClient:
             params['filter'] = filter_str
         all_records = []
         while True:
-            r = requests.get(url, headers=self._headers(), params=params, timeout=15)
+            for attempt in range(3):
+                try:
+                    r = requests.get(url, headers=self._headers(), params=params, timeout=30)
+                    break
+                except requests.exceptions.Timeout:
+                    if attempt == 2: raise
+                    time.sleep(2)
             data = r.json()
             if data.get('code') != 0:
                 break
-            all_records.extend(data.get('data', {}).get('items', []))
-            if not data.get('data', {}).get('has_more'):
+            items = (data.get('data') or {}).get('items') or []
+            all_records.extend(items)
+            if not (data.get('data') or {}).get('has_more'):
                 break
-            params['page_token'] = data['data']['page_token']
+            params['page_token'] = (data.get('data') or {}).get('page_token')
         return all_records
 
     def update_record(self, table_id, record_id, fields):
@@ -93,13 +100,19 @@ def get_all(client, table_id, page_size=200):
     params = {'page_size': page_size}
     all_records = []
     while True:
-        r = requests.get(url, headers=headers, params=params, timeout=15)
+        for attempt in range(3):
+            try:
+                r = requests.get(url, headers=headers, params=params, timeout=30)
+                break
+            except requests.exceptions.Timeout:
+                if attempt == 2: raise
+                time.sleep(2)
         data = r.json()
         if data.get('code') != 0:
             break
-        items = data.get('data', {}).get('items', [])
+        items = (data.get('data') or {}).get('items') or []
         all_records.extend(items)
-        if not data.get('data', {}).get('has_more'):
+        if not (data.get('data') or {}).get('has_more'):
             break
         params['page_token'] = data['data']['page_token']
     return all_records
