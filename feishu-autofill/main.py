@@ -387,7 +387,7 @@ def process_reminder(client):
 def process_autofill(client):
     """扫描待审申请，自动填入审批人（从部门权限清单取开通责任人）"""
     apps = client.get_records(TABLE_APPROVAL,
-        filter_str=f'CurrentValue.[{FID_APPROVAL_STATUS}]="待审"')
+        filter_str='CurrentValue.[审批状态]="待审"')
 
     for rec in apps:
         f = rec.get('fields', {})
@@ -395,14 +395,16 @@ def process_autofill(client):
         if f.get('审批人'):
             continue
 
-        dept_lookup = f.get('部门', [])
+        # 获取部门名：优先从关联员工查花名册
         dept_name = ''
-        if dept_lookup and isinstance(dept_lookup, list):
-            items = dept_lookup
-            if isinstance(items[0], dict):
-                dept_name = items[0].get('text', '')
-            elif isinstance(items[0], str):
-                dept_name = items[0]
+        linked = f.get('关联员工', [])
+        if linked and isinstance(linked, list) and len(linked) > 0:
+            emp_name = linked[0].get('text', '') if isinstance(linked[0], dict) else ''
+            if emp_name:
+                for rr in client.get_records(TABLE_ROSTER):
+                    if rr.get('fields', {}).get('姓名') == emp_name:
+                        dept_name = rr['fields'].get('部门', '')
+                        break
 
         if not dept_name:
             continue
@@ -424,12 +426,25 @@ def process_autofill(client):
             continue
 
         name = f.get('申请人', [{}])[0].get('name', '??')
+        perms = f.get('申请权限', [])
+        perm_text = ', '.join(perms) if perms else '权限申请'
+
         if DRY_RUN:
             print(f'  审批人填充 [DRY_RUN] {name} {dept_name}')
         else:
             _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_APPROVER: owner_ids})
             tag = 'OK' if ok else 'FAIL'
             print(f'  审批人填充 [{tag}] {name}')
+
+            # 通知审批人：有人申请权限
+            if ok and owner_ids:
+                msg = (f'[新的权限申请]\n\n'
+                       f'{name} 申请了以下权限:\n  {perm_text}\n\n'
+                       f'请在权限申请表中审批。')
+                for o in owner_ids:
+                    res = send_msg_via_cli(o['id'], msg)
+                    if res.get('code') == 0:
+                        print(f'    -> 已通知审批人')
 
 # ==================== 主循环 ====================
 def main():
