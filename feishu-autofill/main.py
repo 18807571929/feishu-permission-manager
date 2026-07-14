@@ -3,7 +3,7 @@
 # 用法: python main.py       持续运行
 #       python main.py --once 单次测试
 
-import sys, json, requests, time
+import sys, json, requests, time, os
 from datetime import date, datetime
 
 # ── 读取配置 ──
@@ -12,6 +12,28 @@ try:
 except ImportError:
     print('错误: 请复制 config.example.py 为 config.py 并填入真实凭证')
     sys.exit(1)
+
+# ── CLI 写操作（user token，绕开 bot 91403）──
+CLI = r'F:\GoogleDownload\feishu-cli_v1.35.0_windows-amd64\feishu-cli.exe'
+
+def cli_write(table_id, record_id, fields):
+    """用 user token 通过 CLI 更新记录"""
+    import subprocess
+    env = os.environ.copy()
+    env['FEISHU_APP_ID'] = FEISHU_APP_ID
+    env['FEISHU_APP_SECRET'] = FEISHU_APP_SECRET
+    r = subprocess.run([
+        CLI, 'bitable', 'record', 'upsert',
+        '--base-token', FEISHU_APP_TOKEN,
+        '--table-id', table_id,
+        '--as', 'user',
+        '--record-id', record_id,
+        '--config', json.dumps({'fields': fields})
+    ], env=env, capture_output=True, text=True, timeout=15)
+    try:
+        return json.loads(r.stdout), r.returncode == 0
+    except:
+        return {}, False
 
 # ── FeishuClient ──
 class FeishuClient:
@@ -75,6 +97,12 @@ TABLE_BASE = 'tbl1QotTB3TjiIru'
 
 # 权限申请表链接
 APPLICATION_URL = 'https://t0rq891jsx0.feishu.cn/base/TyD2bok6cagEassxfUscY4dnnch?table=tblQ2pAjwehoX2AQ&view=vewxaE8GFA'
+
+# 字段ID（更新记录时必需）
+FID_PUSHED = 'fldqr6Zr0T'        # 花名册.已推送清单
+FID_WRITTEN = 'fldSCB8mst'       # 权限申请表.已写入底表
+FID_APPROVER = 'fldwwCHvk5'      # 权限申请表.审批人
+FID_APPROVAL_STATUS = 'fld6O2vUqV'  # 权限申请表.审批状态
 
 # ==================== 工具函数 ====================
 def send_msg(headers, open_id, text):
@@ -170,12 +198,14 @@ def process_onboarding(client):
 
         if DRY_RUN:
             print(f'  入职推送 [DRY_RUN] {name} {dept} ({len(perms)}项)')
-        else:
+        if not DRY_RUN:
             res = send_msg(client._headers(), open_id, text)
             if res.get('code') == 0:
-                client.update_record(TABLE_ROSTER, emp['record_id'],
-                    {'已推送清单': True})
-                print(f'  入职推送 [OK] {name}')
+                _, ok = cli_write(TABLE_ROSTER, emp['record_id'], {FID_PUSHED: True})
+                tag = 'OK' if ok else '标记失败'
+                print(f'  入职推送 [{tag}] {name}')
+            else:
+                print(f'  入职推送 [发送失败] {name}')
 
 # ==================== 流程三：审批结果通知 ====================
 def process_approval(client):
@@ -214,6 +244,9 @@ def process_approval(client):
             else:
                 send_msg(headers, oid, msg)
                 print(f'  审批通过 [OK] {name} -> {oname}')
+                _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_WRITTEN: True})
+                if ok:
+                   print(f'    -> 已自动标记已写入底表')
 
     for rec in rejected:
         f = rec['fields']
@@ -234,6 +267,9 @@ def process_approval(client):
         else:
             send_msg(headers, aid, msg)
             print(f'  审批驳回 [OK] {name}')
+            _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_WRITTEN: True})
+            if ok:
+                print(f'    -> 已自动标记已写入底表')
 
 # ==================== 流程四：离职收权 ====================
 def process_offboarding(client):
@@ -343,13 +379,10 @@ def process_reminder(client):
             print(f'  定时催办 [OK] {info["name"]} ({len(info["items"])}项)')
 
 # ==================== 审批人自动填充 ====================
-F_APPROVAL_STATUS = 'fld6O2vUqV'
-F_APPROVER = 'fldwwCHvk5'
-
 def process_autofill(client):
     """扫描待审申请，自动填入审批人（从部门权限清单取开通责任人）"""
     apps = client.get_records(TABLE_APPROVAL,
-        filter_str=f'CurrentValue.[{F_APPROVAL_STATUS}]="待审"')
+        filter_str=f'CurrentValue.[{FID_APPROVAL_STATUS}]="待审"')
 
     for rec in apps:
         f = rec.get('fields', {})
@@ -389,9 +422,8 @@ def process_autofill(client):
         if DRY_RUN:
             print(f'  审批人填充 [DRY_RUN] {name} {dept_name}')
         else:
-            result = client.update_record(TABLE_APPROVAL, rec['record_id'],
-                {F_APPROVER: owner_ids})
-            tag = 'OK' if result.get('code') == 0 else f'FAIL({result.get("msg")})'
+            _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_APPROVER: owner_ids})
+            tag = 'OK' if ok else 'FAIL'
             print(f'  审批人填充 [{tag}] {name}')
 
 # ==================== 主循环 ====================
