@@ -63,12 +63,12 @@ class FeishuClient:
             params['filter'] = filter_str
         all_records = []
         while True:
-            for attempt in range(3):
+            for attempt in range(2):
                 try:
-                    r = requests.get(url, headers=self._headers(), params=params, timeout=30)
+                    r = requests.get(url, headers=self._headers(), params=params, timeout=15)
                     break
                 except requests.exceptions.Timeout:
-                    if attempt == 2: raise
+                    if attempt == 1: raise
                     time.sleep(2)
             data = r.json()
             if data.get('code') != 0:
@@ -86,7 +86,7 @@ class FeishuClient:
         return r.json()
 
 # ── 配置 ──
-POLL_INTERVAL = 120
+POLL_INTERVAL = 60
 OVERDUE_DAYS = 3
 
 # 表ID
@@ -105,12 +105,31 @@ FID_APPROVER = 'fldwwCHvk5'      # 权限申请表.审批人
 FID_APPROVAL_STATUS = 'fld6O2vUqV'  # 权限申请表.审批状态
 
 # ==================== 工具函数 ====================
-def send_msg(headers, open_id, text):
+
+def send_msg_via_cli(open_id, text):
+    """发消息：先尝试 bot API，失败则用 CLI user token"""
+    # 方式1: bot API（支持的用户快速）
     r = requests.post('https://open.feishu.cn/open-apis/im/v1/messages',
-        headers=headers, params={'receive_id_type': 'open_id'},
+        headers={'Authorization': f'Bearer {FeishuClient().token}',
+                 'Content-Type': 'application/json'},
+        params={'receive_id_type': 'open_id'},
         json={'receive_id': open_id, 'msg_type': 'text',
               'content': json.dumps({'text': text})}, timeout=10)
-    return r.json()
+    if r.json().get('code') == 0:
+        return {'code': 0}
+
+    # 方式2: CLI user token（回退）
+    import subprocess
+    env = os.environ.copy()
+    env['FEISHU_APP_ID'] = FEISHU_APP_ID
+    env['FEISHU_APP_SECRET'] = FEISHU_APP_SECRET
+    r2 = subprocess.run([
+        CLI, 'msg', 'send',
+        '--receive-id-type', 'open_id',
+        '--receive-id', open_id,
+        '-t', text
+    ], env=env, capture_output=True, text=True, timeout=15)
+    return {'code': 0 if r2.returncode == 0 else -1, 'msg': r2.stderr[:100]}
 
 def days_since(ms):
     if not ms:
@@ -128,12 +147,12 @@ def get_all(client, table_id, page_size=200):
     params = {'page_size': page_size}
     all_records = []
     while True:
-        for attempt in range(3):
+        for attempt in range(2):
             try:
-                r = requests.get(url, headers=headers, params=params, timeout=30)
+                r = requests.get(url, headers=headers, params=params, timeout=15)
                 break
             except requests.exceptions.Timeout:
-                if attempt == 2: raise
+                if attempt == 1: raise
                 time.sleep(2)
         data = r.json()
         if data.get('code') != 0:
@@ -199,7 +218,7 @@ def process_onboarding(client):
         if DRY_RUN:
             print(f'  入职推送 [DRY_RUN] {name} {dept} ({len(perms)}项)')
         if not DRY_RUN:
-            res = send_msg(client._headers(), open_id, text)
+            res = send_msg_via_cli(open_id, text)
             if res.get('code') == 0:
                 _, ok = cli_write(TABLE_ROSTER, emp['record_id'], {FID_PUSHED: True})
                 tag = 'OK' if ok else '标记失败'
@@ -242,7 +261,7 @@ def process_approval(client):
             if DRY_RUN:
                 print(f'  审批通过 [DRY_RUN] {name} -> {oname}')
             else:
-                send_msg(headers, oid, msg)
+                send_msg_via_cli( oid, msg)
                 print(f'  审批通过 [OK] {name} -> {oname}')
                 _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_WRITTEN: True})
                 if ok:
@@ -265,7 +284,7 @@ def process_approval(client):
         if DRY_RUN:
             print(f'  审批驳回 [DRY_RUN] {name}')
         else:
-            send_msg(headers, aid, msg)
+            send_msg_via_cli( aid, msg)
             print(f'  审批驳回 [OK] {name}')
             _, ok = cli_write(TABLE_APPROVAL, rec['record_id'], {FID_WRITTEN: True})
             if ok:
@@ -328,7 +347,7 @@ def process_offboarding(client):
             if DRY_RUN:
                 print(f'  离职收权 [DRY_RUN] {name} -> {info["name"]}')
             else:
-                send_msg(headers, cid, msg)
+                send_msg_via_cli( cid, msg)
                 print(f'  离职收权 [OK] {name} -> {info["name"]}')
 
 # ==================== 流程五：定时催办 ====================
@@ -375,7 +394,7 @@ def process_reminder(client):
         if DRY_RUN:
             print(f'  定时催办 [DRY_RUN] {info["name"]} ({len(info["items"])}项)')
         else:
-            send_msg(headers, cid, msg)
+            send_msg_via_cli( cid, msg)
             print(f'  定时催办 [OK] {info["name"]} ({len(info["items"])}项)')
 
 # ==================== 审批人自动填充 ====================
