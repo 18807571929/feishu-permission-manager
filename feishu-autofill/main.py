@@ -57,8 +57,7 @@ class FeishuClient:
         return r.json()
 
 # ── 配置 ──
-DRY_RUN = True
-POLL_INTERVAL = 120  # 轮询间隔(秒)，和 autofill 保持一致
+POLL_INTERVAL = 120
 OVERDUE_DAYS = 3
 
 # 表ID
@@ -404,15 +403,19 @@ def main():
 
 if __name__ == '__main__':
     import sys
-    if '--once' in sys.argv:
-        # 单次运行，用于测试
-        client = FeishuClient()
-        print(f'===== 单次运行 DRY_RUN={DRY_RUN} =====')
+    DRY_RUN = '--dry' in sys.argv
+    ONCE = '--once' in sys.argv
+
+    client = FeishuClient()
+    mode = '测试模式' if DRY_RUN else '正式模式'
+    print(f'===== 飞书权限管理 ({mode}) =====')
+
+    if ONCE:
         process_autofill(client)
         process_onboarding(client)
         process_approval(client)
         process_offboarding(client)
         process_reminder(client)
-        print('===== 完成 =====')
+        print('===== 单次完成 =====')
     else:
         main()
