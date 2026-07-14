@@ -29,7 +29,7 @@ def cli_write(table_id, record_id, fields):
         '--as', 'user',
         '--record-id', record_id,
         '--config', json.dumps({'fields': fields})
-    ], env=env, capture_output=True, text=True, timeout=15)
+    ], env=env, capture_output=True, text=True, timeout=15, encoding='utf-8')
     try:
         return json.loads(r.stdout), r.returncode == 0
     except:
@@ -107,29 +107,15 @@ FID_APPROVAL_STATUS = 'fld6O2vUqV'  # 权限申请表.审批状态
 # ==================== 工具函数 ====================
 
 def send_msg_via_cli(open_id, text):
-    """发消息：先尝试 bot API，失败则用 CLI user token"""
-    # 方式1: bot API（支持的用户快速）
+    """发送消息（bot API）"""
+    client = FeishuClient()
+    headers = client._headers()
     r = requests.post('https://open.feishu.cn/open-apis/im/v1/messages',
-        headers={'Authorization': f'Bearer {FeishuClient().token}',
-                 'Content-Type': 'application/json'},
+        headers=headers,
         params={'receive_id_type': 'open_id'},
         json={'receive_id': open_id, 'msg_type': 'text',
               'content': json.dumps({'text': text})}, timeout=10)
-    if r.json().get('code') == 0:
-        return {'code': 0}
-
-    # 方式2: CLI user token（回退）
-    import subprocess
-    env = os.environ.copy()
-    env['FEISHU_APP_ID'] = FEISHU_APP_ID
-    env['FEISHU_APP_SECRET'] = FEISHU_APP_SECRET
-    r2 = subprocess.run([
-        CLI, 'msg', 'send',
-        '--receive-id-type', 'open_id',
-        '--receive-id', open_id,
-        '-t', text
-    ], env=env, capture_output=True, text=True, timeout=15)
-    return {'code': 0 if r2.returncode == 0 else -1, 'msg': r2.stderr[:100]}
+    return r.json()
 
 def days_since(ms):
     if not ms:
